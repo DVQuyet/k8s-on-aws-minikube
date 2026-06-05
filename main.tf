@@ -106,7 +106,7 @@ resource "aws_security_group" "alb" {
 
 resource "aws_security_group" "ec2" {
   name        = "${local.name}-ec2-sg"
-  description = "Allow SSH for debugging and NodePort traffic only from ALB."
+  description = "Allow SSH for debugging and web traffic only from ALB."
   vpc_id      = aws_vpc.this.id
 
   ingress {
@@ -118,7 +118,7 @@ resource "aws_security_group" "ec2" {
   }
 
   ingress {
-    description     = "NodePort 30080 from ALB only"
+    description     = "Web forward port 30080 from ALB only"
     from_port       = 30080
     to_port         = 30080
     protocol        = "tcp"

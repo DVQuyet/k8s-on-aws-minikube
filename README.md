@@ -8,12 +8,41 @@ Người dùng mở URL ALB
   -> ALB chuyển request vào EC2
   -> EC2 chuyển request vào Kubernetes Service
   -> Kubernetes Service chuyển request vào nginx Pod
-  -> Browser thấy trang nginx
+  -> Browser thấy trang "Hello from Kubernetes"
 ```
 
 Điểm quan trọng: **nginx không được cài trực tiếp trên EC2**. nginx chạy trong Kubernetes.
 
-## Flow tổng quát
+## Lệnh chạy
+
+Chạy từ thư mục repo:
+
+```bash
+terraform init
+terraform apply
+```
+
+Nếu muốn xem trước Terraform sẽ tạo gì:
+
+```bash
+terraform plan
+```
+
+Sau khi apply xong, lấy URL ALB:
+
+```bash
+terraform output app_url
+```
+
+Mở URL đó trên browser. Nếu thấy trang "Hello from Kubernetes" và dòng "Deployed by Quyet" là thành công.
+
+Khi demo xong, xóa toàn bộ tài nguyên:
+
+```bash
+terraform destroy
+```
+
+## Sơ đồ kiến trúc
 
 ```text
 Browser
@@ -33,6 +62,81 @@ Nói dễ hiểu hơn:
 - Minikube là Kubernetes nhỏ nằm trong EC2.
 - nginx Pod là app thật.
 - `kubectl port-forward` là cầu nối từ EC2 vào Kubernetes Service.
+
+## Cách wire provider
+
+Terraform provider là plugin giúp Terraform nói chuyện với một hệ thống bên ngoài.
+
+Trong repo này, file `provider.tf` wire 2 provider:
+
+```hcl
+terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.6"
+    }
+  }
+}
+
+provider "aws" {
+  region = var.aws_region
+}
+```
+
+### Provider `aws`
+
+`aws` được wire vào để Terraform gọi AWS API.
+
+Các resource như bên dưới đều dùng provider `aws`:
+
+```hcl
+resource "aws_vpc" "this" {}
+resource "aws_instance" "this" {}
+resource "aws_lb" "this" {}
+```
+
+Nói đơn giản: provider `aws` là thứ cho phép Terraform tạo VPC, EC2, ALB, Security Group trên tài khoản AWS của mình.
+
+### Provider `random`
+
+`random` được wire vào để tạo một suffix ngẫu nhiên:
+
+```hcl
+resource "random_id" "suffix" {
+  byte_length = 2
+}
+```
+
+Suffix này được dùng trong `main.tf`:
+
+```hcl
+locals {
+  name = "${var.project_name}-${random_id.suffix.hex}"
+}
+```
+
+Ví dụ tên resource sẽ thành:
+
+```text
+k8s-minikube-ae38
+```
+
+Lý do dùng `random`: tránh trùng tên ALB, Target Group, Security Group khi chạy lại nhiều lần.
+
+Provider `random` không tạo gì trên AWS. Nó chỉ tạo giá trị ngẫu nhiên trong Terraform state, rồi giá trị đó được dùng để đặt tên resource AWS.
+
+Tóm lại:
+
+```text
+random tạo suffix tên
+aws dùng suffix đó để tạo tài nguyên AWS
+```
 
 ## Các file làm gì?
 
@@ -113,9 +217,10 @@ Các bước chính:
 3. Cài kubectl
 4. Cài Minikube
 5. Start Minikube bằng Docker driver
-6. Deploy nginx vào Kubernetes
-7. Tạo Kubernetes Service web
-8. Tạo systemd service để forward EC2:30080 vào Kubernetes Service
+6. Tạo ConfigMap chứa file `index.html`
+7. Deploy nginx vào Kubernetes và mount `index.html` từ ConfigMap
+8. Tạo Kubernetes Service web
+9. Tạo systemd service để forward EC2:30080 vào Kubernetes Service
 ```
 
 App được deploy bằng Kubernetes manifest trong `user_data.sh`:
@@ -124,10 +229,11 @@ App được deploy bằng Kubernetes manifest trong `user_data.sh`:
 Deployment web
   -> image nginx:1.27
   -> replicas 2
+  -> mount index.html từ ConfigMap web-content
 
 Service web
   -> port 80
-  -> nodePort 30080
+  -> type ClusterIP
 ```
 
 ### `outputs.tf`
@@ -190,7 +296,7 @@ EC2
 
 ## Vì sao chọn nginx?
 
-nginx nhẹ, dễ chạy, có sẵn trang mặc định.
+nginx nhẹ, dễ chạy, và có thể serve một file HTML đơn giản.
 
 Mục tiêu bài này không phải viết app phức tạp. Mục tiêu là chứng minh:
 
@@ -201,7 +307,7 @@ App chạy trong Kubernetes
 ALB mở được app ra Internet
 ```
 
-nginx đủ để chứng minh các ý đó.
+Trong repo này, nginx serve trang custom "Hello from Kubernetes - Deployed by Quyet" để dễ chứng minh app đã chạy thành công.
 
 ## Vì sao không cài nginx trực tiếp lên EC2?
 
@@ -298,7 +404,7 @@ Sau khi apply xong:
 terraform output app_url
 ```
 
-Mở URL đó trên browser. Nếu thấy trang nginx là thành công.
+Mở URL đó trên browser. Nếu thấy trang "Hello from Kubernetes" là thành công.
 
 ALB có thể cần vài phút để healthy vì EC2 phải cài Docker, tải Minikube, start cluster và deploy nginx.
 
@@ -337,8 +443,8 @@ Lệnh này xóa hạ tầng AWS do Terraform tạo để tránh tốn tiền.
 Terraform tạo AWS infra
 EC2 tự cài Docker + Minikube + kubectl
 Minikube tạo Kubernetes cluster
-Kubernetes chạy nginx
-EC2 forward port 30080 vào Kubernetes Service
+Kubernetes chạy nginx và serve HTML từ ConfigMap
+EC2 bind port 30080 bằng kubectl port-forward
 ALB forward Internet traffic vào EC2 port 30080
-Browser mở app_url thấy nginx
+Browser mở app_url thấy "Hello from Kubernetes"
 ```
