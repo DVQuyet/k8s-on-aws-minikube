@@ -1,0 +1,6 @@
+@'
+*.sh text eol=lf
+*.tf text eol=lf
+*.md text eol=lf
+*.gitignore text eol=lf
+'@ | Set-Content -Encoding utf8 .gitattributes
